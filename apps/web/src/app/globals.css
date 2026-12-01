@@ -410,6 +410,45 @@ kbd {
   background: currentColor;
 }
 
+/* Severity glyphs in the gutter and legends: shape plus colour. */
+.rivet[data-shape] {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+
+.rivet[data-shape]::after {
+  display: none;
+}
+
+.rivet[data-shape="dome"],
+.rivet[data-shape="cross"] {
+  background-color: currentColor;
+  background-image: radial-gradient(
+    circle at 35% 30%,
+    rgb(255 255 255 / 0.38) 0 18%,
+    transparent 19%
+  );
+  box-shadow: inset -1px -1px 0 rgb(0 0 0 / 0.35);
+}
+
+.rivet[data-shape="cross"] {
+  background-image:
+    linear-gradient(45deg, transparent 44%, #1a1714 45% 55%, transparent 56%),
+    linear-gradient(-45deg, transparent 44%, #1a1714 45% 55%, transparent 56%);
+}
+
+.rivet[data-shape="ring"] {
+  box-shadow: inset 0 0 0 2px currentColor;
+}
+
+.rivet[data-shape="dot"] {
+  width: 12px;
+  height: 12px;
+  box-shadow: none;
+  background: radial-gradient(circle, currentColor 0 2.5px, transparent 3px);
+}
+
 .sev-critical {
   color: var(--critical);
 }
@@ -531,10 +570,10 @@ kbd {
 }
 
 .src__note {
+  position: sticky;
   display: flex;
   flex-wrap: wrap;
   gap: 2px 12px;
-  position: sticky;
   left: 0;
   width: min(100cqw - 76px, 72ch);
   margin: 2px 16px 6px 60px;
@@ -543,6 +582,21 @@ kbd {
   background: var(--bg-secondary);
   font: 13px / 1.45 var(--font-sans);
   white-space: normal;
+}
+
+/* Leader line: drops from the gutter rivet down into the annotation, like a
+   callout on an inspection sheet. Purely visual and outside the text flow. */
+.src__leader {
+  position: absolute;
+  top: -13px;
+  left: -48px;
+  width: 48px;
+  height: 27px;
+  border-bottom: 1px solid currentColor;
+  border-left: 1px solid currentColor;
+  opacity: 0.7;
+  pointer-events: none;
+  user-select: none;
 }
 
 .src__note-msg {
@@ -2021,4 +2075,47 @@ kbd {
   .dash-head__hint {
     display: none;
   }
+}
+
+/* Rivets are set one after another down the gutter, then the leader draws. */
+@media (prefers-reduced-motion: no-preference) {
+  .rivet[data-shape] {
+    animation: rivet-set 80ms ease-out both;
+    animation-delay: calc(var(--i, 0) * 80ms);
+  }
+
+  .src__leader {
+    animation: leader-draw 200ms ease-out both;
+    animation-delay: 240ms;
+    transform-origin: top left;
+  }
+}
+
+@keyframes rivet-set {
+  from {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
+
+@keyframes leader-draw {
+  from {
+    opacity: 0;
+    clip-path: inset(0 100% 100% 0);
+  }
+}
+
+/* Phones and small tablets: the note sits too close to the gutter for a leader, the rivet stays. */
+@media (max-width: 720px) {
+  .src__leader {
+    display: none;
+  }
+}
+
+/* Inline and block links keep a 24px minimum target. */
+.caption a,
+.surface__link {
+  display: inline-block;
+  min-height: 24px;
+  line-height: 24px;
 }

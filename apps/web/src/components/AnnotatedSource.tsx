@@ -1,10 +1,28 @@
 import { Fragment, type ReactNode } from 'react'
 
 import type { Severity } from '../lib/analysis'
+import { rivetShape } from '../lib/rivet'
 
-/** The rivet head from the logo, colored by severity. Decorative: pair with text. */
-export function SeverityMark({ severity }: { severity: Severity }): React.ReactElement {
-  return <span className={`rivet sev-${severity}`} aria-hidden="true" />
+/**
+ * The rivet head from the logo. Colour carries severity and so does the shape
+ * (cross-hatched dome, dome, ring, dot). Decorative: pair with text.
+ */
+export function SeverityMark({
+  severity,
+  order,
+}: {
+  severity: Severity
+  /** Position in the gutter, used to stagger the set-in animation. */
+  order?: number
+}): React.ReactElement {
+  return (
+    <span
+      className={`rivet sev-${severity}`}
+      data-shape={rivetShape(severity)}
+      style={order === undefined ? undefined : ({ '--i': order } as React.CSSProperties)}
+      aria-hidden="true"
+    />
+  )
 }
 
 export interface SourceFinding {
@@ -103,6 +121,7 @@ export function AnnotatedSource({
   const noted = findings.filter((f) => notes.includes(f.key))
 
   const rows: ReactNode[] = []
+  let order = 0
   for (let n = Math.max(1, from); n <= last; n++) {
     const worst = worstByLine.get(n)
     rows.push(
@@ -116,7 +135,7 @@ export function AnnotatedSource({
         <span className="ln__mark">
           {worst && (
             <>
-              <SeverityMark severity={worst.severity} />
+              <SeverityMark severity={worst.severity} order={order++} />
               <span className="sr-only">{worst.severity} finding on this line</span>
             </>
           )}
@@ -131,6 +150,7 @@ export function AnnotatedSource({
       if (f.line !== n) continue
       rows.push(
         <div key={`note-${f.key}`} className={`src__note sev-${f.severity}`}>
+          <span className="src__leader" aria-hidden="true" />
           <span className="src__note-msg">{f.message}</span>
           <span className="src__note-meta">
             <span>
