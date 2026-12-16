@@ -1,0 +1,15 @@
+# RIVET
+
+> An early-stage TypeScript and JavaScript static-analysis tool with a local CLI and a web dashboard, using eight engines to flag code smells, bugs, security patterns, performance patterns, architecture, practices, import hygiene and flows.
+
+Findings are heuristics to review, not proof that code is secure or correct. CLI analysis runs locally and needs no API key; AI explanations are opt-in. The CLI is run from source and is not published as a standalone npm package.
+
+## Product
+- [RIVET home](https://rivet-one.vercel.app/): overview of the analyzer
+- [Dashboard](https://rivet-one.vercel.app/dashboard): analyze pasted or uploaded code and review findings with built-in guidance
+- [About](https://rivet-one.vercel.app/about): what RIVET is and how it works
+- [Contact](https://rivet-one.vercel.app/contact): how to get in touch
+
+## Optional
+- [Source code on GitHub](https://github.com/forbiddenlink/rivet): repository, CLI setup and documentation
+- [Privacy policy](https://rivet-one.vercel.app/privacy): how the site handles data
