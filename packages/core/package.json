@@ -23,7 +23,7 @@
   },
   "dependencies": {
     "@rivet/parsers": "workspace:*",
-    "glob": "^15.0.0",
+    "glob": "^15.0.14",
     "ignore": "^7.0.10"
   },
   "devDependencies": {
