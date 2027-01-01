@@ -712,4 +712,70 @@ describe('Unhandled Promise Detector', () => {
       expect(unhandledPromises).toEqual([])
     })
   })
+
+  // Every "used" case below is a false positive RIVET reported on its own code.
+  // A promise only floats when its result is thrown away.
+  describe('whether the promise is discarded', () => {
+    function flagged(code: string, extractTypes: boolean): string[] {
+      const { ast, typeInfo } = parseTypeScript({
+        filePath: 'test.ts',
+        sourceCode: code,
+        extractTypes,
+      })
+      return detectUnhandledPromises(ast, 'test.ts', typeInfo)
+        .filter((d) => d.ruleId === 'unhandled-promise')
+        .map((d) => String(d.metadata?.method))
+    }
+
+    it.each([
+      ['void operator', 'declare function save(): Promise<void>; void save()'],
+      [
+        'catch at the end of a chain',
+        'declare function load(): Promise<number>; load().then((n) => n).catch(() => null)',
+      ],
+      [
+        'finally after a catch',
+        'declare function load(): Promise<number>; load().catch(() => null).finally(() => {})',
+      ],
+      [
+        'awaited call with a catch',
+        'declare function load(): Promise<number>; async function f() { await load().catch(() => null) }',
+      ],
+      [
+        'call returning a function that returns a promise',
+        'declare function wrap(fn: () => Promise<void>): () => Promise<void>; wrap(async () => {})',
+      ],
+      [
+        'call returning a map of promises',
+        'const m = new Map<string, Promise<void>>(); m.set("a", Promise.resolve())',
+      ],
+      [
+        'promises mapped into Promise.all',
+        'declare function load(n: number): Promise<number>; async function f() { await Promise.all([1].map((n) => load(n))) }',
+      ],
+      [
+        'promise kept in a variable and returned',
+        'declare function load(): Promise<number>; function f() { const p = load(); return p }',
+      ],
+    ])('does not flag a used promise: %s', TYPED, (_name, code) => {
+      expect(flagged(code, true)).toEqual([])
+    })
+
+    it('does not flag a name match whose result is read', () => {
+      expect(flagged('const id = hash.update(value).digest("hex")', false)).toEqual([])
+    })
+
+    it.each([
+      ['bare statement', 'save()', 'save'],
+      ['after a condition', 'ready && save()', 'save'],
+      ['in a ternary branch', 'ready ? save() : null', 'save'],
+      ['optional call', 'db?.save()', 'save'],
+      ['then with no catch', 'load().then((n) => n)', 'then'],
+      ['finally with no catch', 'fetch("/a").finally(() => {})', 'finally'],
+      ['forEach callback', 'items.forEach((i) => save(i))', 'save'],
+      ['timer callback', 'setTimeout(() => save(), 10)', 'save'],
+    ])('still flags a discarded promise: %s', (_name, code, method) => {
+      expect(flagged(code, false)).toEqual([method])
+    })
+  })
 })
