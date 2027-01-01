@@ -23,7 +23,16 @@ const KNOWN_SYNC_METHODS = new Set([
   'matches',
 ])
 
-const PROMISE_METHOD_TOKENS = ['then', 'fetch', 'query', 'save', 'update', 'delete', 'send']
+const PROMISE_METHOD_TOKENS = [
+  'then',
+  'finally',
+  'fetch',
+  'query',
+  'save',
+  'update',
+  'delete',
+  'send',
+]
 
 /** Split camelCase / snake_case / kebab-case into lowercase tokens: "fetchQuery" -> ["fetch", "query"]. */
 function nameTokens(name: string): string[] {
@@ -40,12 +49,17 @@ function nameTokens(name: string): string[] {
  * resolved to `any`/`unknown` - callers must treat that as "don't know",
  * never as "definitely not a promise", or an unresolved import would read
  * as a confident negative.
+ *
+ * The match is anchored to the start so that a type which only mentions a
+ * promise (`() => Promise<void>`, `Map<string, Promise<T>>`) is not one.
  */
 function resolvedTypeIsPromise(typeInfo: TypeInfo | undefined): boolean | undefined {
   if (!typeInfo || typeInfo.isAny || typeInfo.isUnknown) {
     return undefined
   }
-  return /\b(?:promise|thenable)\b/i.test(typeInfo.typeString)
+  return /^(?:(?:void|undefined|null)\s*\|\s*)*(?:\w+\.)*(?:promise|promiselike|thenable)\b/i.test(
+    typeInfo.typeString
+  )
 }
 
 function lookupTypeInfo(
@@ -68,43 +82,54 @@ function nextDetectionId(counter: IdCounter): string {
   return `unhandled-promise-${++counter.n}`
 }
 
-/**
- * Whether a call is `Promise.all(...)`/`allSettled`/`race`/`any` - the
- * standard way to hand several promises to one collector that awaits (or
- * otherwise handles) all of them. Each individual promise inside the array
- * argument is handled by that collector, even though nothing awaits it
- * directly; RIVET's own self-scan on packages/engines/bugs/src/index.ts
- * caught this false positive on `Promise.all([Promise.resolve(...), ...])`
- * once type-based detection started resolving `Promise.resolve()`'s return
- * type correctly.
- */
-function isPromiseCombinatorCall(node: ASTNode): boolean {
-  const calleeNode = node.children?.find((child) => child.type === 'MemberExpression')
-  if (!calleeNode?.children) {
-    return false
+/** Calls that ignore what their callback returns, so a promise returned there is lost. */
+const RESULT_IGNORING_CALLS = new Set(['forEach', 'setTimeout', 'setInterval', 'addEventListener'])
+
+/** Whether `node` throws away the value its callback arguments return. */
+function ignoresCallbackResult(node: ASTNode): boolean {
+  if (node.type === 'JSXExpressionContainer') {
+    return true
   }
-  const identifiers = calleeNode.children.filter((child) => child.type === 'Identifier')
-  const objectNode = identifiers[0]
-  const methodNode = identifiers[identifiers.length - 1]
-  const objectName = objectNode?.raw.type === 'Identifier' ? objectNode.raw.name : undefined
-  const methodName = methodNode?.raw.type === 'Identifier' ? methodNode.raw.name : undefined
+  const calleeNode = node.children?.[0]
   return (
-    objectName === 'Promise' &&
-    (methodName === 'all' ||
-      methodName === 'allSettled' ||
-      methodName === 'race' ||
-      methodName === 'any')
+    node.type === 'CallExpression' &&
+    calleeNode !== undefined &&
+    RESULT_IGNORING_CALLS.has(getMethodName(calleeNode))
   )
 }
 
-/** Marks each CallExpression in a Promise combinator's array argument as handled by it. */
-function markCombinatorElementsHandled(node: ASTNode, handledCalls: WeakSet<ASTNode>): void {
-  const arrayArg = node.children?.find((child) => child.type === 'ArrayExpression')
-  for (const element of arrayArg?.children ?? []) {
-    if (element.type === 'CallExpression') {
-      handledCalls.add(element)
-    }
+/** Where a node sits: whether its own value, or its callbacks' return values, are thrown away. */
+interface Position {
+  discarded: boolean
+  callbackResultIgnored: boolean
+}
+
+/**
+ * Works out a child's position from its parent's. A promise floats only when
+ * nothing receives it: awaiting, returning, assigning, passing it on, chaining
+ * from it, and `void` all count as receiving it.
+ */
+function childPosition(parent: ASTNode, child: ASTNode, position: Position): Position {
+  const { raw } = parent
+  let discarded = false
+  switch (raw.type) {
+    case 'ExpressionStatement':
+      discarded = true
+      break
+    case 'ChainExpression':
+      discarded = position.discarded
+      break
+    case 'LogicalExpression':
+      discarded = position.discarded && child.raw === raw.right
+      break
+    case 'ConditionalExpression':
+      discarded = position.discarded && child.raw !== raw.test
+      break
+    case 'ArrowFunctionExpression':
+      discarded = position.callbackResultIgnored && child.raw === raw.body
+      break
   }
+  return { discarded, callbackResultIgnored: ignoresCallbackResult(parent) }
 }
 
 function isAsyncFunctionNode(node: ASTNode): boolean {
@@ -128,7 +153,18 @@ export function detectUnhandledPromises(
   typeInfo?: Map<string, TypeInfo>
 ): Detection[] {
   const detections: Detection[] = []
-  visitForUnhandledPromises(ast, false, filePath, typeInfo, detections, { n: 0 }, new WeakSet())
+  visitForUnhandledPromises(
+    ast,
+    false,
+    filePath,
+    typeInfo,
+    detections,
+    { n: 0 },
+    {
+      discarded: false,
+      callbackResultIgnored: false,
+    }
+  )
   return detections
 }
 
@@ -151,23 +187,17 @@ function collectOwnDetections(
   typeInfo: Map<string, TypeInfo> | undefined,
   currentAsyncContext: boolean,
   counter: IdCounter,
-  handledCalls: WeakSet<ASTNode>,
-  isAwaited: boolean
+  isDiscarded: boolean
 ): Detection[] {
   const found: Detection[] = []
 
-  if (node.type === 'CallExpression' && isPromiseCombinatorCall(node)) {
-    markCombinatorElementsHandled(node, handledCalls)
-  }
-
-  if (node.type === 'CallExpression') {
+  if (node.type === 'CallExpression' && isDiscarded) {
     const detection = checkUnhandledPromiseCall(
       node,
       filePath,
       typeInfo,
       currentAsyncContext,
-      counter,
-      isAwaited || handledCalls.has(node)
+      counter
     )
     if (detection) {
       found.push(detection)
@@ -191,8 +221,7 @@ function visitForUnhandledPromises(
   typeInfo: Map<string, TypeInfo> | undefined,
   detections: Detection[],
   counter: IdCounter,
-  handledCalls: WeakSet<ASTNode>,
-  isAwaited = false
+  position: Position
 ): void {
   const currentAsyncContext = inAsyncContext || isAsyncFunctionNode(node)
   detections.push(
@@ -202,16 +231,11 @@ function visitForUnhandledPromises(
       typeInfo,
       currentAsyncContext,
       counter,
-      handledCalls,
-      isAwaited
+      position.discarded
     )
   )
 
-  // AwaitExpression has exactly one child (its argument). ASTNode carries no
-  // parent pointer, so this is the only place "this call is directly
-  // awaited" can be observed - checking it after the fact, from the call
-  // itself, has nothing to look at.
-  const childIsAwaited = node.type === 'AwaitExpression'
+  // ASTNode carries no parent pointer, so a child's position is worked out here.
   for (const child of node.children ?? []) {
     visitForUnhandledPromises(
       child,
@@ -220,8 +244,7 @@ function visitForUnhandledPromises(
       typeInfo,
       detections,
       counter,
-      handledCalls,
-      childIsAwaited
+      childPosition(node, child, position)
     )
   }
 }
@@ -235,8 +258,7 @@ function checkUnhandledPromiseCall(
   filePath: string,
   typeInfo: Map<string, TypeInfo> | undefined,
   currentAsyncContext: boolean,
-  counter: IdCounter,
-  isAwaited: boolean
+  counter: IdCounter
 ): Detection | undefined {
   const calleeNode = node.children?.find(
     (child) => child.type === 'MemberExpression' || child.type === 'Identifier'
@@ -249,7 +271,7 @@ function checkUnhandledPromiseCall(
   if (!isPromiseCall(node, methodName, typeInfo)) {
     return undefined
   }
-  if (isAwaited || hasErrorHandling(node)) {
+  if (hasErrorHandling(node)) {
     return undefined
   }
 
@@ -367,17 +389,18 @@ function getMethodName(node: ASTNode): string {
   return ''
 }
 
+/** Whether the call ends in `.catch()`, or in a `.finally()` that follows one. */
 function hasErrorHandling(node: ASTNode): boolean {
-  // Check if call has .catch() chained
-  return (
-    node.children?.some(
-      (child) =>
-        child.type === 'MemberExpression' &&
-        child.children?.some(
-          (c) => c.type === 'Identifier' && c.raw.type === 'Identifier' && c.raw.name === 'catch'
-        )
-    ) ?? false
-  )
+  const calleeNode = node.children?.find((child) => child.type === 'MemberExpression')
+  if (!calleeNode) {
+    return false
+  }
+  const methodName = getMethodName(calleeNode)
+  if (methodName === 'catch') {
+    return true
+  }
+  const receiver = calleeNode.children?.find((child) => child.type === 'CallExpression')
+  return methodName === 'finally' && receiver !== undefined && hasErrorHandling(receiver)
 }
 
 function hasTryCatch(node: ASTNode): boolean {

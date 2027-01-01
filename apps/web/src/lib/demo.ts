@@ -71,14 +71,6 @@ export const DEMO_FINDINGS: readonly DemoFinding[] = [
   },
   {
     severity: 'high',
-    category: 'bugs',
-    ruleId: 'unhandled-promise',
-    line: 20,
-    column: 15,
-    message: 'Unhandled promise: promise result not awaited or caught',
-  },
-  {
-    severity: 'high',
     category: 'security',
     ruleId: 'xss-react',
     line: 29,
