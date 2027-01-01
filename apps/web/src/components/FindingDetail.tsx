@@ -13,9 +13,7 @@ interface Explanation {
 }
 
 type Guidance =
-  | { state: 'loading' }
-  | { state: 'error'; message: string }
-  | { state: 'ready'; data: Explanation }
+  { state: 'loading' } | { state: 'error'; message: string } | { state: 'ready'; data: Explanation }
 
 interface FindingDetailProps {
   finding: Detection
